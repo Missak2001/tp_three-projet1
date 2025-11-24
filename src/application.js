@@ -7,7 +7,6 @@ import { Overlay } from './Overlay.js'
 
 export class Application {
   constructor() {
-    // ---------- RENDERER ----------
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.shadowMap.enabled = true
@@ -15,81 +14,73 @@ export class Application {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     document.body.appendChild(this.renderer.domElement)
 
-    // ---------- SCÈNE & CAMÉRA ----------
     this.scene = new Scene()
     this.camera = new Camera()
-
-    // ---------- OVERLAY (Start / Game Over) ----------
     this.overlay = new Overlay()
-
-    // ---------- UI ----------
     this.ui = new UI(() => this.restartGame())
 
-    // ---------- ÉTAT DU JEU ----------
+    this.currentDecor = this.ui.getDecor()
+    this.scene.setDecor(this.currentDecor)
+
     this.gameStarted = false
     this.gameOver = false
     this.reachedCabin = false
+    this.reachedCar = false
 
-    // VIE DU JOUEUR
+    // Vie joueur
     this.maxHealth = 3
     this.health = this.maxHealth
-    this.ui.setHealth(this.health, this.maxHealth)
+    this.ui.setPlayerHealth(this.health, this.maxHealth)
 
-    // cooldown de dégâts (invulnérabilité après un hit)
-    this.damageCooldown = 1000 // ms
+    // dégâts cooldown
+    this.damageCooldown = 1000
     this.lastDamageTime = 0
 
-    // collectibles
     this.collectedCount = 0
     this.totalCollectibles = this.scene.getCollectibles().length
     this.ui.setCollected(this.collectedCount, this.totalCollectibles)
 
-    // cibles
     this.targetsKilled = 0
     this.ui.setTargetsKilled(this.targetsKilled)
 
     this.ui.setStatus(
-      'Clique sur "Start" pour commencer. ZQSD/Flèches pour bouger, clic ou espace pour tirer.'
+      'Clique sur "Start". ZQSD/flèches pour bouger, clic ou espace pour tirer, E pour monter dans une voiture.'
     )
 
-    // ---------- INPUT ----------
-    this.keys = {
-      forward: false,
-      backward: false,
-      left: false,
-      right: false,
-    }
-    this._initKeyboard()
-    this._initMouse()
+    this.keys = { forward: false, backward: false, left: false, right: false }
 
-    // mouvement plus doux
+    // Voiture
+    this.inCar = false
+    this.currentCar = null
+    this.carSpeed = 0
+    this.carAngle = 0
+    this.carMaxSpeed = 25
+    this.carAccel = 40
+    this.carFriction = 8
+    this.carTurnSpeed = 2.5
+
     this.playerVelocity = new THREE.Vector3()
-
-    // cooldown de tir (ms)
     this.lastShotTime = 0
     this.shotCooldown = 250
 
-    // horloge
     this.clock = new THREE.Clock()
-
-    // resize
     window.addEventListener('resize', () => this.onResize())
 
-    // écran de démarrage
+    this._initKeyboard()
+    this._initMouse()
+
     this.overlay.show(
       'Forest Hunt',
-      'Ramasse tous les objets, tire sur les ennemis, évite-les, puis trouve la cabane.',
+      'Ramasse tous les objets, évite les ennemis et échappe-toi par la cabane',
       'Start',
       () => this.startGameFromOverlay()
     )
 
-    // boucle
     this.render = this.render.bind(this)
     this.renderer.setAnimationLoop(this.render)
   }
 
   // ---------- INPUT ----------
-
   _initKeyboard() {
     window.addEventListener('keydown', (e) => {
       switch (e.key.toLowerCase()) {
@@ -111,11 +102,11 @@ export class Application {
         case 'arrowright':
           this.keys.right = true
           break
+        case 'e':
+          this._tryEnterCar()
+          break
       }
-
-      if (e.code === 'Space') {
-        this.fireProjectile()
-      }
+      if (e.code === 'Space') this.fireProjectile()
     })
 
     window.addEventListener('keyup', (e) => {
@@ -147,7 +138,6 @@ export class Application {
   }
 
   // ---------- START / RESTART ----------
-
   startGameFromOverlay() {
     this.restartGame()
     this.overlay.hide()
@@ -162,9 +152,11 @@ export class Application {
     this.gameStarted = true
     this.gameOver = false
     this.reachedCabin = false
+    this.reachedCar = false
 
     this.health = this.maxHealth
-    this.ui.setHealth(this.health, this.maxHealth)
+    this.ui.setPlayerHealth(this.health, this.maxHealth)
+    this.ui.setCarHealth(0, 0)
     this.lastDamageTime = 0
 
     this.collectedCount = 0
@@ -176,21 +168,29 @@ export class Application {
 
     this.playerVelocity.set(0, 0, 0)
 
+    this.inCar = false
+    this.currentCar = null
+    this.carSpeed = 0
+    this.carAngle = 0
+    this.scene.setPlayerVisible(true)
+
     this.ui.setStatus(
-      'Ramasse tous les objets, tire sur les ennemis, évite-les, puis va à la cabane.'
+      'Ramasse tous les objets, tire sur les ennemis, évite-les, puis va à la cabane ou monte dans une voiture (E).'
     )
   }
 
-  // ---------- RENDER & UPDATE ----------
-
-  onResize() {
-    this.renderer.setSize(window.innerWidth, window.innerHeight)
-    this.camera.onResize()
-  }
-
+  // ---------- MOUVEMENT ----------
   _updatePlayer(delta) {
     if (!this.gameStarted || this.gameOver) return
 
+    if (this.inCar && this.currentCar && !this.currentCar.isDestroyed) {
+      this._updateCar(delta)
+    } else {
+      this._updateWalk(delta)
+    }
+  }
+
+  _updateWalk(delta) {
     const speed = this.ui.getSpeed()
     const acc = speed * 4
     const friction = 6
@@ -200,14 +200,11 @@ export class Application {
     if (this.keys.backward) dir.y += 1
     if (this.keys.left) dir.x -= 1
     if (this.keys.right) dir.x += 1
-
     if (dir.length() > 0) dir.normalize()
 
-    // accélération
     this.playerVelocity.x += dir.x * acc * delta
     this.playerVelocity.z += dir.y * acc * delta
 
-    // friction
     this.playerVelocity.x -= this.playerVelocity.x * friction * delta
     this.playerVelocity.z -= this.playerVelocity.z * friction * delta
 
@@ -219,7 +216,6 @@ export class Application {
     pos.x = THREE.MathUtils.clamp(pos.x, -limit, limit)
     pos.z = THREE.MathUtils.clamp(pos.z, -limit, limit)
 
-    // collisions arbres
     const playerRadius = this.scene.getPlayerRadius()
     const colliders = this.scene.getTreeColliders()
 
@@ -228,7 +224,6 @@ export class Application {
       const dz = pos.z - c.position.z
       const dist = Math.hypot(dx, dz)
       const minDist = playerRadius + c.radius
-
       if (dist > 0 && dist < minDist) {
         const factor = minDist / dist
         pos.x = c.position.x + dx * factor
@@ -237,6 +232,83 @@ export class Application {
     }
 
     this.scene.setPlayerPosition(pos)
+  }
+
+  _updateCar(delta) {
+    let speed = this.carSpeed
+
+    if (this.keys.forward) speed += this.carAccel * delta
+    if (this.keys.backward) speed -= this.carAccel * delta
+
+    speed -= speed * this.carFriction * delta
+    speed = THREE.MathUtils.clamp(speed, -this.carMaxSpeed, this.carMaxSpeed)
+    this.carSpeed = speed
+
+    if (Math.abs(speed) > 0.1) {
+      const direction = speed >= 0 ? 1 : -1
+      if (this.keys.left) this.carAngle += this.carTurnSpeed * delta * direction
+      if (this.keys.right) this.carAngle -= this.carTurnSpeed * delta * direction
+    }
+
+    const car = this.currentCar
+    if (!car) return
+
+    const pos = car.position.clone()
+    const dirX = Math.sin(this.carAngle)
+    const dirZ = Math.cos(this.carAngle)
+
+    pos.x += dirX * speed * delta
+    pos.z += dirZ * speed * delta
+
+    const limit = 55
+    pos.x = THREE.MathUtils.clamp(pos.x, -limit, limit)
+    pos.z = THREE.MathUtils.clamp(pos.z, -limit, limit)
+
+    const carRadius = this.scene.getCarRadius()
+    const colliders = this.scene.getTreeColliders()
+    for (const c of colliders) {
+      const dx = pos.x - c.position.x
+      const dz = pos.z - c.position.z
+      const dist = Math.hypot(dx, dz)
+      const minDist = carRadius + c.radius
+      if (dist > 0 && dist < minDist) {
+        const factor = minDist / dist
+        pos.x = c.position.x + dx * factor
+        pos.z = c.position.z + dz * factor
+      }
+    }
+
+    car.setPosition(pos)
+    car.setRotationY(this.carAngle)
+
+    // on "colle" aussi le joueur à la voiture
+    this.scene.setPlayerPosition(pos.clone())
+  }
+
+  _tryEnterCar() {
+    if (!this.gameStarted || this.gameOver || this.inCar) return
+
+    const p = this.scene.getPlayerPosition()
+    const { car, dist } = this.scene.getClosestCar(p)
+    if (!car || car.isDestroyed || dist > 3) return
+
+    this.inCar = true
+    this.currentCar = car
+    this.scene.setPlayerVisible(false)
+    this.scene.setPlayerPosition(car.position.clone())
+    this.carSpeed = 0
+    this.carAngle = 0
+
+    this.ui.setCarHealth(car.health, car.maxHealth)
+    this.ui.setStatus(
+      '🚗 Tu conduis une voiture ! Z/S pour avancer/reculer, Q/D pour tourner. Les ennemis peuvent l’abîmer.'
+    )
+  }
+
+  // ---------- AUTRES LOGIQUES ----------
+  onResize() {
+    this.renderer.setSize(window.innerWidth, window.innerHeight)
+    this.camera.onResize()
   }
 
   _checkCollectiblePickup() {
@@ -259,7 +331,7 @@ export class Application {
   }
 
   fireProjectile() {
-    if (!this.gameStarted || this.gameOver || this.reachedCabin) return
+    if (!this.gameStarted || this.gameOver || this.reachedCabin || this.reachedCar) return
 
     const now = performance.now()
     if (now - this.lastShotTime < this.shotCooldown) return
@@ -277,16 +349,16 @@ export class Application {
     this.scene.spawnProjectile(origin, dir)
   }
 
-  _applyDamage(amount) {
+  _applyPlayerDamage(amount) {
     this.health -= amount
     if (this.health < 0) this.health = 0
-    this.ui.setHealth(this.health, this.maxHealth)
+    this.ui.setPlayerHealth(this.health, this.maxHealth)
 
     if (this.health <= 0) {
-      // mort
       this.gameOver = true
       this.gameStarted = false
       this.playerVelocity.set(0, 0, 0)
+      this.carSpeed = 0
 
       this.ui.setStatus(
         `❌ Tu es mort ! Objets: ${this.collectedCount}/${this.totalCollectibles}, Cibles détruites: ${this.targetsKilled}`
@@ -294,7 +366,7 @@ export class Application {
 
       this.overlay.show(
         'GAME OVER',
-        'Tu as été touché trop de fois. Clique pour recommencer.',
+        'Tu es mort. Fallait être plus réactif !!!',
         'Recommencer',
         () => {
           this.overlay.hide()
@@ -302,44 +374,112 @@ export class Application {
         }
       )
     } else {
-      // touché mais encore en vie
       this.ui.setStatus(
         `⚠️ Tu as été touché ! Vie: ${this.health}/${this.maxHealth}`
       )
     }
   }
 
+  _applyCarDamage(amount) {
+    if (!this.currentCar || this.currentCar.isDestroyed) return
+
+    this.currentCar.damage(amount)
+    this.ui.setCarHealth(this.currentCar.health, this.currentCar.maxHealth)
+
+    if (this.currentCar.isDestroyed) {
+      this.inCar = false
+      this.currentCar = null
+      this.carSpeed = 0
+      this.scene.setPlayerVisible(true)
+      this.ui.setStatus(
+        '💥 Ta voiture est détruite ! Sors et cours !'
+      )
+    } else {
+      this.ui.setStatus(
+        `⚠️ Ta voiture a pris des dégâts ! Vie voiture: ${this.currentCar.health}/${this.currentCar.maxHealth}`
+      )
+    }
+  }
+
+  _checkCarCrushEnemies() {
+    if (!this.inCar || !this.currentCar) return
+
+    const carPos = this.currentCar.position
+    const carRadius = this.scene.getCarRadius()
+    const targets = this.scene.getTargets()
+
+    let killedNow = 0
+    for (const t of targets) {
+      if (!t.alive) continue
+      const tx = t.mesh.position.x
+      const tz = t.mesh.position.z
+      const dx = carPos.x - tx
+      const dz = carPos.z - tz
+      const dist = Math.hypot(dx, dz)
+      const hitRadius = carRadius + (t.radius || 0.7) * 0.7
+      if (dist < hitRadius) {
+        this.scene.killTarget(t)
+        killedNow++
+      }
+    }
+
+    if (killedNow > 0) {
+      this.targetsKilled += killedNow
+      this.ui.setTargetsKilled(this.targetsKilled)
+      this.ui.setStatus(
+        `🚗 Tu as écrasé ${killedNow} ennemi(s) ! Total: ${this.targetsKilled}`
+      )
+    }
+  }
+
+  // ---------- RENDER ----------
   render() {
     const delta = this.clock.getDelta()
     const now = performance.now()
 
-    if (this.gameStarted && !this.gameOver && !this.reachedCabin) {
+    const decorFromUI = this.ui.getDecor()
+    if (decorFromUI !== this.currentDecor) {
+      this.currentDecor = decorFromUI
+      this.scene.setDecor(decorFromUI)
+    }
+
+    if (
+      this.gameStarted &&
+      !this.gameOver &&
+      !this.reachedCabin &&
+      !this.reachedCar
+    ) {
       this._updatePlayer(delta)
       this._checkCollectiblePickup()
 
-      // projectiles -> cibles
-      const killedNow = this.scene.updateProjectiles(delta)
-      if (killedNow > 0) {
-        this.targetsKilled += killedNow
+      const killedByShots = this.scene.updateProjectiles(delta)
+      if (killedByShots > 0) {
+        this.targetsKilled += killedByShots
         this.ui.setTargetsKilled(this.targetsKilled)
       }
 
-      // cibles -> joueur
       const playerHit = this.scene.updateTargets(delta)
-
-      // ✅ on applique des dégâts seulement s’il n’est PAS en cooldown
       if (playerHit && now - this.lastDamageTime > this.damageCooldown) {
         this.lastDamageTime = now
-        this._applyDamage(1)
+        if (this.inCar && this.currentCar && !this.currentCar.isDestroyed) {
+          this._applyCarDamage(1)
+        } else {
+          this._applyPlayerDamage(1)
+        }
       }
+
+      this._checkCarCrushEnemies()
     }
 
-    // caméra suit joueur
-    const playerPos = this.scene.getPlayerPosition()
-    this.camera.follow(playerPos)
+    const followPos =
+      this.inCar && this.currentCar && !this.currentCar.isDestroyed
+        ? this.currentCar.position
+        : this.scene.getPlayerPosition()
 
-    // distance cabane
+    this.camera.follow(followPos)
+
     const dCabin = this.scene.getDistanceToCabin()
+    const dCar = this.scene.getDistanceToCar()
     this.ui.setDistance(dCabin)
 
     const allCollected = this.collectedCount >= this.totalCollectibles
@@ -347,23 +487,31 @@ export class Application {
     if (!this.gameOver) {
       if (!this.gameStarted) {
         this.ui.setStatus(
-          'Clique sur "Start" pour commencer. ZQSD/Flèches pour bouger, clic ou espace pour tirer.'
+          'Clique sur "Start". ZQSD/flèches pour bouger, clic/espace pour tirer, E pour monter dans une voiture.'
         )
-      } else if (!this.reachedCabin) {
+      } else if (!this.reachedCabin && !this.reachedCar) {
         if (!allCollected) {
           this.ui.setStatus(
             `Ramasse tous les objets (${this.collectedCount}/${this.totalCollectibles}). Cibles détruites: ${this.targetsKilled}. Vie: ${this.health}/${this.maxHealth}`
           )
-        } else if (dCabin > 3) {
-          this.ui.setStatus(
-            `Tous les objets sont ramassés. Va à la cabane ! (Cibles détruites: ${this.targetsKilled}, Vie: ${this.health}/${this.maxHealth})`
-          )
-        } else if (dCabin <= 3 && allCollected) {
-          this.reachedCabin = true
-          this.gameStarted = false
-          this.ui.setStatus(
-            `✅ Bravo ! Tu as tout ramassé, détruit ${this.targetsKilled} ennemis et atteint la cabane avec ${this.health}/${this.maxHealth} PV`
-          )
+        } else {
+          if (dCabin > 3 && dCar > 3) {
+            this.ui.setStatus(
+              `Tous les objets sont ramassés. Va à la cabane OU à une voiture pour t'échapper ! Vie: ${this.health}/${this.maxHealth}`
+            )
+          } else if (dCar <= 3) {
+            this.reachedCar = true
+            this.gameStarted = false
+            this.ui.setStatus(
+              `🚗 Bravo ! Tu t'es échappé en voiture avec ${this.health}/${this.maxHealth} PV, après avoir détruit ${this.targetsKilled} ennemis.`
+            )
+          } else if (dCabin <= 3) {
+            this.reachedCabin = true
+            this.gameStarted = false
+            this.ui.setStatus(
+              `✅ Bravo ! Tu as atteint la cabane avec ${this.health}/${this.maxHealth} PV, après avoir détruit ${this.targetsKilled} ennemis.`
+            )
+          }
         }
       }
     }

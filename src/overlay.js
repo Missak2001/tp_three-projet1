@@ -2,7 +2,6 @@
 
 export class Overlay {
   constructor() {
-    // conteneur principal
     const overlay = document.createElement('div')
     overlay.style.position = 'fixed'
     overlay.style.inset = '0'
@@ -17,17 +16,14 @@ export class Overlay {
     overlay.style.textAlign = 'center'
     overlay.style.gap = '12px'
 
-    // titre
     const title = document.createElement('div')
     title.style.fontSize = '32px'
     title.style.fontWeight = 'bold'
 
-    // sous-titre / description
     const subtitle = document.createElement('div')
     subtitle.style.fontSize = '18px'
     subtitle.style.maxWidth = '480px'
 
-    // bouton
     const button = document.createElement('button')
     button.style.padding = '10px 24px'
     button.style.fontSize = '18px'
@@ -46,7 +42,6 @@ export class Overlay {
 
     document.body.appendChild(overlay)
 
-    // caché par défaut
     overlay.style.display = 'none'
 
     this.root = overlay
@@ -55,13 +50,6 @@ export class Overlay {
     this.buttonEl = button
   }
 
-  /**
-   * Affiche l'overlay
-   * @param {string} title - Titre (ex: "Forest Hunt", "GAME OVER")
-   * @param {string} subtitle - Texte descriptif
-   * @param {string} buttonText - Texte du bouton (ex: "Start", "Recommencer")
-   * @param {Function} onClick - Callback appelé au clic sur le bouton
-   */
   show(title, subtitle, buttonText, onClick) {
     this.titleEl.textContent = title
     this.subtitleEl.textContent = subtitle
@@ -72,7 +60,6 @@ export class Overlay {
     this.root.style.display = 'flex'
   }
 
-  /** Cache l'overlay */
   hide() {
     this.root.style.display = 'none'
     this.buttonEl.onclick = null

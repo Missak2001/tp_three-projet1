@@ -9,17 +9,15 @@ export class Projectiles {
 
   spawn(origin, direction) {
     const radius = 0.2
-
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(radius, 12, 12),
       new THREE.MeshStandardMaterial({
         color: 0xffee55,
+        emissive: 0x332200,
         roughness: 0.3,
         metalness: 0.2,
-        emissive: 0x332200,
       })
     )
-
     mesh.castShadow = true
     mesh.position.copy(origin)
 
@@ -35,39 +33,32 @@ export class Projectiles {
     })
   }
 
-  /**
-   * Met à jour les projectiles et teste la collision avec les cibles.
-   * @param {number} delta
-   * @param {Cibles} cibles - instance de la classe Cibles (avec .targets et .kill)
-   * @returns {number} nombre de cibles tuées pendant cette frame
-   */
   update(delta, cibles) {
     const now = performance.now()
-    const maxLifetime = 2500 // ms
+    const maxLifetime = 2500
     let kills = 0
 
     const toRemove = new Set()
 
     for (const p of this.list) {
-      // déplacement
       p.mesh.position.addScaledVector(p.vel, delta)
 
-      // durée de vie / hors limite
       const lifetime = now - p.createdAt
       const { x, z } = p.mesh.position
+
       if (
         lifetime > maxLifetime ||
-        x < -60 || x > 60 ||
-        z < -60 || z > 60
+        x < -60 ||
+        x > 60 ||
+        z < -60 ||
+        z > 60
       ) {
         toRemove.add(p)
         continue
       }
 
-      // collision avec les cibles (en 2D XZ, on ignore Y)
       for (const t of cibles.targets) {
         if (!t.alive) continue
-
         const px = p.mesh.position.x
         const pz = p.mesh.position.z
         const tx = t.mesh.position.x
@@ -76,11 +67,9 @@ export class Projectiles {
         const dx = px - tx
         const dz = pz - tz
         const dist = Math.hypot(dx, dz)
-
         const hitRadius = p.radius + (t.radius || 0.7)
 
         if (dist < hitRadius) {
-          // touche → on tue la cible et on supprime la balle
           cibles.kill(t)
           kills++
           toRemove.add(p)
@@ -89,7 +78,6 @@ export class Projectiles {
       }
     }
 
-    // on enlève physiquement les projectiles marqués
     this.list = this.list.filter((p) => {
       if (toRemove.has(p)) {
         this.scene.remove(p.mesh)

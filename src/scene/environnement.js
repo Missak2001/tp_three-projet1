@@ -1,36 +1,50 @@
+// src/scene/environnement.js
 import * as THREE from 'three'
+import { DECORS, DEFAULT_DECOR } from '../themesDecor.js'
 
 export class Environnement {
-  constructor(scene) {
+  constructor(scene, decorName = DEFAULT_DECOR) {
     this.scene = scene
 
-    const bgColor = 0x88aacc
-    this.scene.background = new THREE.Color(bgColor)
-    this.scene.fog = new THREE.Fog(bgColor, 30, 120)
+    const geometry = new THREE.PlaneGeometry(200, 200)
+    const material = new THREE.MeshStandardMaterial({
+      color: 0x6b8e23,
+      roughness: 1,
+      metalness: 0,
+    })
+    this.ground = new THREE.Mesh(geometry, material)
+    this.ground.rotation.x = -Math.PI / 2
+    this.ground.receiveShadow = true
+    scene.add(this.ground)
 
-    this._createLights()
-    this._createGround()
+    this.dirLight = new THREE.DirectionalLight(0xffffff, 1.2)
+    this.dirLight.castShadow = true
+    this.dirLight.position.set(20, 50, 20)
+    this.dirLight.shadow.mapSize.set(2048, 2048)
+    scene.add(this.dirLight)
+
+    this.ambient = new THREE.AmbientLight(0x777777)
+    scene.add(this.ambient)
+
+    this.setTheme(decorName)
   }
 
-  _createLights() {
-    const hemi = new THREE.HemisphereLight(0xddeeee, 0x445566, 0.8)
-    this.scene.add(hemi)
+  setTheme(name) {
+    const conf = DECORS[name] || DECORS[DEFAULT_DECOR]
 
-    const dir = new THREE.DirectionalLight(0xffffff, 1.2)
-    dir.position.set(20, 40, 10)
-    dir.castShadow = true
-    dir.shadow.mapSize.set(2048, 2048)
-    this.scene.add(dir)
-  }
+    this.ground.material.color.set(conf.groundColor)
+    this.dirLight.color.set(conf.lightColor)
+    this.dirLight.intensity = conf.lightIntensity
+    this.ambient.color.set(conf.ambient)
 
-  _createGround() {
-    const geo = new THREE.PlaneGeometry(120, 120)
-    const mat = new THREE.MeshStandardMaterial({ color: 0x446633 })
-    const ground = new THREE.Mesh(geo, mat)
+    if (!this.scene.fog) {
+      this.scene.fog = new THREE.Fog(conf.fogColor, conf.fogNear, conf.fogFar)
+    } else {
+      this.scene.fog.color.set(conf.fogColor)
+      this.scene.fog.near = conf.fogNear
+      this.scene.fog.far = conf.fogFar
+    }
 
-    ground.rotation.x = -Math.PI / 2
-    ground.receiveShadow = true
-
-    this.scene.add(ground)
+    this.scene.background = new THREE.Color(conf.skyColor)
   }
 }
